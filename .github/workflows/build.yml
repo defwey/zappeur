@@ -1,4 +1,7 @@
 name: Compiler Zappeur
+# Recette à placer dans le dépôt GitHub sous .github/workflows/build.yml.
+# Elle décompresse Zappeur-pour-GitHub.zip et lance ci/build.sh : pour une nouvelle version,
+# il suffit ensuite de déposer un nouveau zip.
 on:
   push:
     branches: [main]
@@ -8,31 +11,28 @@ permissions:
 jobs:
   build:
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
-      - name: Compiler l'appli
+      - name: Compiler pour iPhone et Apple TV
         run: |
-          set -o pipefail
           unzip -q -o Zappeur-pour-GitHub.zip -d src
-          cd src
-          xcodebuild -project Zappeur.xcodeproj -scheme Zappeur -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee ../build.log
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/Zappeur.app Payload/
-          zip -qry ../Zappeur.ipa Payload
-      - name: Publier le fichier ipa
+          bash src/ci/build.sh
+      - name: Publier les fichiers ipa
+        if: always()
         run: |
+          ls out/*.ipa > /dev/null 2>&1 || exit 0
           gh release delete derniere-version --yes --cleanup-tag || true
-          gh release create derniere-version Zappeur.ipa --title "Zappeur" --notes "A installer avec Sideloadly."
+          gh release create derniere-version out/*.ipa --title "Zappeur (compilation ${{ github.run_number }})" --notes "Zappeur.ipa : iPhone et iPad. ZappeurTV.ipa : Apple TV. A installer avec Sideloadly."
       - name: Rapport pour Claude
         if: always()
         run: |
           mkdir -p /tmp/r && cd /tmp/r
-          { xcodebuild -version; grep -q "BUILD SUCCEEDED" "$GITHUB_WORKSPACE/build.log" && echo "RESULTAT: SUCCES" || echo "RESULTAT: ECHEC"; grep -E "error:" "$GITHUB_WORKSPACE/build.log" | sort -u | head -120; tail -80 "$GITHUB_WORKSPACE/build.log"; } > rapport.txt 2>&1 || true
-          cp "$GITHUB_WORKSPACE/Zappeur.ipa" . 2>/dev/null || true
+          cp "$GITHUB_WORKSPACE/rapport.txt" . 2>/dev/null || echo "Pas de rapport : le script de compilation n'a pas pu demarrer." > rapport.txt
+          cp "$GITHUB_WORKSPACE"/out/*.ipa . 2>/dev/null || true
           git init -q -b rapport && git add -A
           git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Rapport ${{ github.run_number }}"
           git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" rapport
